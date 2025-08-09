@@ -1,0 +1,145 @@
+[
+  {
+    "httpRequest": {
+      "method": "GET",
+      "path": "/aws/ec2/instances"
+    },
+    "httpResponse": {
+      "statusCode": 200,
+      "headers": {
+        "Content-Type": ["application/json"]
+      },
+      "body": {
+        "instances": [
+          {
+            "id": "i-1234567890abcdef0",
+            "type": "t3.micro",
+            "state": "running",
+            "region": "us-west-2",
+            "cost": 0.0104
+          },
+          {
+            "id": "i-0987654321fedcba0",
+            "type": "t3.small",
+            "state": "stopped",
+            "region": "us-east-1",
+            "cost": 0.0208
+          }
+        ]
+      }
+    }
+  },
+  {
+    "httpRequest": {
+      "method": "GET",
+      "path": "/azure/vm/instances"
+    },
+    "httpResponse": {
+      "statusCode": 200,
+      "headers": {
+        "Content-Type": ["application/json"]
+      },
+      "body": {
+        "instances": [
+          {
+            "id": "/subscriptions/12345678-1234-1234-1234-123456789012/resourceGroups/rg-test/providers/Microsoft.Compute/virtualMachines/vm-test1",
+            "name": "vm-test1",
+            "size": "Standard_B1s",
+            "state": "running",
+            "location": "westus2",
+            "cost": 0.0124
+          }
+        ]
+      }
+    }
+  },
+  {
+    "httpRequest": {
+      "method": "GET",
+      "path": "/gcp/compute/instances"
+    },
+    "httpResponse": {
+      "statusCode": 200,
+      "headers": {
+        "Content-Type": ["application/json"]
+      },
+      "body": {
+        "instances": [
+          {
+            "id": "1234567890123456789",
+            "name": "instance-test1",
+            "machineType": "e2-micro",
+            "status": "RUNNING",
+            "zone": "us-central1-a",
+            "cost": 0.0084
+          }
+        ]
+      }
+    }
+  },
+  {
+    "httpRequest": {
+      "method": "POST",
+      "path": "/aws/ec2/instances",
+      "body": {
+        "type": "t3.micro",
+        "region": "us-west-2"
+      }
+    },
+    "httpResponse": {
+      "statusCode": 201,
+      "headers": {
+        "Content-Type": ["application/json"]
+      },
+      "body": {
+        "instanceId": "i-new1234567890abcdef",
+        "status": "pending"
+      }
+    }
+  },
+  {
+    "httpRequest": {
+      "method": "DELETE",
+      "path": "/aws/ec2/instances/.*"
+    },
+    "httpResponse": {
+      "statusCode": 200,
+      "headers": {
+        "Content-Type": ["application/json"]
+      },
+      "body": {
+        "status": "terminating"
+      }
+    }
+  },
+  {
+    "httpRequest": {
+      "method": "GET",
+      "path": "/health"
+    },
+    "httpResponse": {
+      "statusCode": 200,
+      "headers": {
+        "Content-Type": ["application/json"]
+      },
+      "body": {
+        "status": "healthy",
+        "timestamp": "2024-01-01T00:00:00Z",
+        "version": "1.0.0"
+      }
+    }
+  },
+  {
+    "httpRequest": {
+      "method": "GET",
+      "path": "/metrics"
+    },
+    "httpResponse": {
+      "statusCode": 200,
+      "headers": {
+        "Content-Type": ["text/plain"]
+      },
+      "body": "# HELP mock_api_requests_total Total number of mock API requests\n# TYPE mock_api_requests_total counter\nmock_api_requests_total{method=\"GET\",endpoint=\"/health\"} 42\nmock_api_requests_total{method=\"GET\",endpoint=\"/aws/ec2/instances\"} 15\nmock_api_requests_total{method=\"POST\",endpoint=\"/aws/ec2/instances\"} 3\n"
+    }
+  }
+]

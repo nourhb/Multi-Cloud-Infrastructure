@@ -1,0 +1,111 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wasm-runtime
+  namespace: multi-cloud-infra
+  labels:
+    app: wasm-runtime
+    component: serverless
+    version: v1.0.0
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: wasm-runtime
+  template:
+    metadata:
+      labels:
+        app: wasm-runtime
+        component: serverless
+    spec:
+      containers:
+      - name: wasm-runtime
+        image: localhost:5000/wasm-runtime:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8082
+          name: http
+        - containerPort: 9090
+          name: metrics
+        env:
+        - name: RUST_LOG
+          value: "info"
+        - name: WASM_CACHE_SIZE
+          value: "1000"
+        - name: MAX_CONCURRENT_INSTANCES
+          value: "100"
+        - name: REDIS_URL
+          value: "redis://redis:6379"
+        - name: PROMETHEUS_URL
+          value: "http://prometheus:9090"
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8082
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8082
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        volumeMounts:
+        - name: functions-volume
+          mountPath: /app/functions
+        - name: cache-volume
+          mountPath: /app/cache
+        - name: logs-volume
+          mountPath: /app/logs
+      volumes:
+      - name: functions-volume
+        persistentVolumeClaim:
+          claimName: wasm-runtime-functions-pvc
+      - name: cache-volume
+        emptyDir:
+          sizeLimit: 1Gi
+      - name: logs-volume
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wasm-runtime
+  namespace: multi-cloud-infra
+  labels:
+    app: wasm-runtime
+    component: serverless
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8082
+    targetPort: 8082
+    name: http
+  - port: 9090
+    targetPort: 9090
+    name: metrics
+  selector:
+    app: wasm-runtime
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wasm-runtime-functions-pvc
+  namespace: multi-cloud-infra
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 5Gi

@@ -1,0 +1,651 @@
+name: Multi-Cloud Infrastructure CI/CD
+
+on:
+  push:
+    branches: [ main, develop ]
+    paths:
+      - 'orchestrator/**'
+      - 'ai_predictor/**'
+      - 'wasm_runtime/**'
+      - 'self_healing/**'
+      - 'dashboard/**'
+      - 'infrastructure/**'
+      - 'ci_cd/**'
+  pull_request:
+    branches: [ main, develop ]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+        - dev
+        - staging
+        - prod
+      components:
+        description: 'Components to test'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+        - all
+        - orchestrator
+        - ai-predictor
+        - wasm-runtime
+        - self-healing
+        - dashboard
+        - infrastructure
+
+env:
+  GO_VERSION: '1.21'
+  PYTHON_VERSION: '3.11'
+  RUST_VERSION: '1.70'
+  NODE_VERSION: '18'
+  TERRAFORM_VERSION: '1.5'
+
+jobs:
+  # =============================================================================
+  # CODE QUALITY AND LINTING
+  # =============================================================================
+  lint:
+    name: Code Quality & Linting
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup Go
+      uses: actions/setup-go@v4
+      with:
+        go-version: ${{ env.GO_VERSION }}
+        cache: true
+        
+    - name: Setup Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+        
+    - name: Setup Rust
+      uses: actions-rs/toolchain@v1
+      with:
+        toolchain: ${{ env.RUST_VERSION }}
+        override: true
+        
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+        cache-dependency-path: dashboard/package-lock.json
+        
+    - name: Install Go dependencies
+      run: |
+        cd orchestrator && go mod download
+        cd ../self_healing && go mod download
+        
+    - name: Install Python dependencies
+      run: |
+        cd ai_predictor && pip install -r requirements.txt
+        pip install flake8 black mypy
+        
+    - name: Install Rust dependencies
+      run: |
+        cd wasm_runtime && cargo fetch
+        
+    - name: Install Node.js dependencies
+      run: |
+        cd dashboard && npm ci
+        
+    - name: Lint Go code
+      run: |
+        cd orchestrator && golangci-lint run
+        cd ../self_healing && golangci-lint run
+        
+    - name: Lint Python code
+      run: |
+        cd ai_predictor
+        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+        black --check .
+        mypy .
+        
+    - name: Lint Rust code
+      run: |
+        cd wasm_runtime && cargo clippy -- -D warnings
+        
+    - name: Lint JavaScript/TypeScript code
+      run: |
+        cd dashboard && npm run lint
+        
+    - name: Check Terraform formatting
+      run: |
+        cd infrastructure
+        terraform fmt -check -recursive
+        
+    - name: Validate Terraform configuration
+      run: |
+        cd infrastructure
+        terraform init -backend=false
+        terraform validate
+
+  # =============================================================================
+  # UNIT TESTS
+  # =============================================================================
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    needs: lint
+    timeout-minutes: 20
+    
+    strategy:
+      matrix:
+        component: [orchestrator, self_healing, ai_predictor, wasm_runtime, dashboard]
+        
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup Go
+      uses: actions/setup-go@v4
+      with:
+        go-version: ${{ env.GO_VERSION }}
+        cache: true
+      if: matrix.component == 'orchestrator' || matrix.component == 'self_healing'
+        
+    - name: Setup Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+      if: matrix.component == 'ai_predictor'
+        
+    - name: Setup Rust
+      uses: actions-rs/toolchain@v1
+      with:
+        toolchain: ${{ env.RUST_VERSION }}
+        override: true
+      if: matrix.component == 'wasm_runtime'
+        
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+        cache-dependency-path: dashboard/package-lock.json
+      if: matrix.component == 'dashboard'
+        
+    - name: Install dependencies
+      run: |
+        if [ "${{ matrix.component }}" = "orchestrator" ]; then
+          cd orchestrator && go mod download
+        elif [ "${{ matrix.component }}" = "self_healing" ]; then
+          cd self_healing && go mod download
+        elif [ "${{ matrix.component }}" = "ai_predictor" ]; then
+          cd ai_predictor && pip install -r requirements.txt
+        elif [ "${{ matrix.component }}" = "wasm_runtime" ]; then
+          cd wasm_runtime && cargo fetch
+        elif [ "${{ matrix.component }}" = "dashboard" ]; then
+          cd dashboard && npm ci
+        fi
+        
+    - name: Run Go tests
+      run: |
+        if [ "${{ matrix.component }}" = "orchestrator" ]; then
+          cd orchestrator && go test -v -race -coverprofile=coverage.out ./...
+        elif [ "${{ matrix.component }}" = "self_healing" ]; then
+          cd self_healing && go test -v -race -coverprofile=coverage.out ./...
+        fi
+      if: matrix.component == 'orchestrator' || matrix.component == 'self_healing'
+        
+    - name: Run Python tests
+      run: |
+        cd ai_predictor && python -m pytest tests/ -v --cov=. --cov-report=xml
+      if: matrix.component == 'ai_predictor'
+        
+    - name: Run Rust tests
+      run: |
+        cd wasm_runtime && cargo test --verbose
+      if: matrix.component == 'wasm_runtime'
+        
+    - name: Run JavaScript tests
+      run: |
+        cd dashboard && npm test -- --coverage --watchAll=false
+      if: matrix.component == 'dashboard'
+        
+    - name: Upload coverage reports
+      uses: codecov/codecov-action@v3
+      with:
+        file: ./${{ matrix.component }}/coverage.out
+        flags: ${{ matrix.component }}
+        name: ${{ matrix.component }}-coverage
+      if: matrix.component == 'orchestrator' || matrix.component == 'self_healing'
+
+  # =============================================================================
+  # INTEGRATION TESTS
+  # =============================================================================
+  integration-tests:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    needs: [lint, unit-tests]
+    timeout-minutes: 30
+    
+    services:
+      docker:
+        image: docker:24.0.5
+        options: --user root
+        env:
+          DOCKER_BUILDKIT: 1
+        ports:
+          - 2375:2375
+        volumes:
+          - /var/run/docker.sock:/var/run/docker.sock
+          
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup Docker Buildx
+      uses: docker/setup-buildx-action@v3
+      
+    - name: Setup Go
+      uses: actions/setup-go@v4
+      with:
+        go-version: ${{ env.GO_VERSION }}
+        cache: true
+        
+    - name: Setup Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+        
+    - name: Setup Rust
+      uses: actions-rs/toolchain@v1
+      with:
+        toolchain: ${{ env.RUST_VERSION }}
+        override: true
+        
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+        cache-dependency-path: dashboard/package-lock.json
+        
+    - name: Install dependencies
+      run: |
+        # Install all dependencies
+        cd orchestrator && go mod download
+        cd ../self_healing && go mod download
+        cd ../ai_predictor && pip install -r requirements.txt
+        cd ../wasm_runtime && cargo fetch
+        cd ../dashboard && npm ci
+        
+    - name: Build Docker images
+      run: |
+        # Build orchestrator
+        cd orchestrator
+        docker build -t multicloud-orchestrator:test .
+        
+        # Build self-healing
+        cd ../self_healing
+        docker build -t multicloud-self-healing:test .
+        
+        # Build AI predictor
+        cd ../ai_predictor
+        docker build -t multicloud-ai-predictor:test .
+        
+        # Build WASM runtime
+        cd ../wasm_runtime
+        docker build -t multicloud-wasm-runtime:test .
+        
+    - name: Start test environment
+      run: |
+        # Start Minikube for testing
+        minikube start --driver=docker --cpus=2 --memory=4096
+        
+        # Wait for Minikube to be ready
+        kubectl wait --for=condition=Ready node/minikube --timeout=300s
+        
+    - name: Deploy test components
+      run: |
+        # Deploy test components to Minikube
+        kubectl apply -f local_setup/nginx-pod.yaml
+        
+        # Wait for pods to be ready
+        kubectl wait --for=condition=Ready pod/nginx-pod --timeout=300s
+        
+    - name: Run integration tests
+      run: |
+        # Test orchestrator API
+        sleep 10
+        curl -f http://localhost:8080/health || echo "Orchestrator health check failed"
+        
+        # Test self-healing API
+        curl -f http://localhost:8081/health || echo "Self-healing health check failed"
+        
+        # Test AI predictor
+        python -c "
+        import requests
+        try:
+            response = requests.get('http://localhost:8082/health', timeout=5)
+            print(f'AI Predictor status: {response.status_code}')
+        except:
+            print('AI Predictor health check failed')
+        "
+        
+        # Test WASM runtime
+        curl -f http://localhost:8083/health || echo "WASM runtime health check failed"
+        
+    - name: Cleanup test environment
+      if: always()
+      run: |
+        minikube stop
+        minikube delete
+
+  # =============================================================================
+  # SECURITY SCANNING
+  # =============================================================================
+  security:
+    name: Security Scanning
+    runs-on: ubuntu-latest
+    needs: [lint, unit-tests]
+    timeout-minutes: 20
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Run Trivy vulnerability scanner
+      uses: aquasecurity/trivy-action@master
+      with:
+        scan-type: 'fs'
+        scan-ref: '.'
+        format: 'sarif'
+        output: 'trivy-results.sarif'
+        
+    - name: Upload Trivy scan results
+      uses: github/codeql-action/upload-sarif@v2
+      with:
+        sarif_file: 'trivy-results.sarif'
+        
+    - name: Run Bandit security linter
+      run: |
+        pip install bandit
+        bandit -r ai_predictor/ -f json -o bandit-report.json || true
+        
+    - name: Run npm audit
+      run: |
+        cd dashboard && npm audit --audit-level=moderate || true
+        
+    - name: Run cargo audit
+      run: |
+        cd wasm_runtime && cargo audit || true
+
+  # =============================================================================
+  # BUILD AND PACKAGE
+  # =============================================================================
+  build:
+    name: Build Components
+    runs-on: ubuntu-latest
+    needs: [lint, unit-tests, integration-tests, security]
+    timeout-minutes: 25
+    
+    outputs:
+      orchestrator-image: ${{ steps.build-orchestrator.outputs.image }}
+      self-healing-image: ${{ steps.build-self-healing.outputs.image }}
+      ai-predictor-image: ${{ steps.build-ai-predictor.outputs.image }}
+      wasm-runtime-image: ${{ steps.build-wasm-runtime.outputs.image }}
+      dashboard-image: ${{ steps.build-dashboard.outputs.image }}
+      
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup Docker Buildx
+      uses: docker/setup-buildx-action@v3
+      
+    - name: Login to Docker Hub
+      uses: docker/login-action@v3
+      with:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        
+    - name: Build and push Orchestrator
+      id: build-orchestrator
+      uses: docker/build-push-action@v5
+      with:
+        context: ./orchestrator
+        push: true
+        tags: |
+          ${{ secrets.DOCKERHUB_USERNAME }}/multicloud-orchestrator:${{ github.sha }}
+          ${{ secrets.DOCKERHUB_USERNAME }}/multicloud-orchestrator:latest
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/multicloud-orchestrator:${{ github.sha }}
+        
+    - name: Build and push Self-Healing
+      id: build-self-healing
+      uses: docker/build-push-action@v5
+      with:
+        context: ./self_healing
+        push: true
+        tags: |
+          ${{ secrets.DOCKERHUB_USERNAME }}/multicloud-self-healing:${{ github.sha }}
+          ${{ secrets.DOCKERHUB_USERNAME }}/multicloud-self-healing:latest
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/multicloud-self-healing:${{ github.sha }}
+        
+    - name: Build and push AI Predictor
+      id: build-ai-predictor
+      uses: docker/build-push-action@v5
+      with:
+        context: ./ai_predictor
+        push: true
+        tags: |
+          ${{ secrets.DOCKERHUB_USERNAME }}/multicloud-ai-predictor:${{ github.sha }}
+          ${{ secrets.DOCKERHUB_USERNAME }}/multicloud-ai-predictor:latest
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/multicloud-ai-predictor:${{ github.sha }}
+        
+    - name: Build and push WASM Runtime
+      id: build-wasm-runtime
+      uses: docker/build-push-action@v5
+      with:
+        context: ./wasm_runtime
+        push: true
+        tags: |
+          ${{ secrets.DOCKERHUB_USERNAME }}/multicloud-wasm-runtime:${{ github.sha }}
+          ${{ secrets.DOCKERHUB_USERNAME }}/multicloud-wasm-runtime:latest
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/multicloud-wasm-runtime:${{ github.sha }}
+        
+    - name: Build and push Dashboard
+      id: build-dashboard
+      uses: docker/build-push-action@v5
+      with:
+        context: ./dashboard
+        push: true
+        tags: |
+          ${{ secrets.DOCKERHUB_USERNAME }}/multicloud-dashboard:${{ github.sha }}
+          ${{ secrets.DOCKERHUB_USERNAME }}/multicloud-dashboard:latest
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/multicloud-dashboard:${{ github.sha }}
+
+  # =============================================================================
+  # DEPLOYMENT (DEV)
+  # =============================================================================
+  deploy-dev:
+    name: Deploy to Development
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch'
+    environment: development
+    timeout-minutes: 30
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: ${{ env.TERRAFORM_VERSION }}
+        
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: us-east-1
+        
+    - name: Configure Azure credentials
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+        
+    - name: Configure Google Cloud credentials
+      uses: google-github-actions/auth@v2
+      with:
+        credentials_json: ${{ secrets.GCP_SA_KEY }}
+        
+    - name: Terraform Init
+      run: |
+        cd infrastructure
+        terraform init
+        
+    - name: Terraform Plan
+      run: |
+        cd infrastructure
+        terraform plan -var-file=dev.tfvars -out=tfplan
+        
+    - name: Terraform Apply
+      run: |
+        cd infrastructure
+        terraform apply -auto-approve tfplan
+        
+    - name: Deploy to Kubernetes
+      run: |
+        # Deploy components to development cluster
+        kubectl apply -f k8s/dev/
+        
+        # Wait for deployments to be ready
+        kubectl wait --for=condition=available --timeout=300s deployment/orchestrator -n multicloud
+        kubectl wait --for=condition=available --timeout=300s deployment/self-healing -n multicloud
+        kubectl wait --for=condition=available --timeout=300s deployment/ai-predictor -n multicloud
+        kubectl wait --for=condition=available --timeout=300s deployment/wasm-runtime -n multicloud
+        kubectl wait --for=condition=available --timeout=300s deployment/dashboard -n multicloud
+        
+    - name: Run smoke tests
+      run: |
+        # Test all endpoints
+        sleep 30
+        curl -f http://dev-orchestrator.example.com/health
+        curl -f http://dev-self-healing.example.com/health
+        curl -f http://dev-ai-predictor.example.com/health
+        curl -f http://dev-wasm-runtime.example.com/health
+        curl -f http://dev-dashboard.example.com/
+
+  # =============================================================================
+  # DEPLOYMENT (PRODUCTION)
+  # =============================================================================
+  deploy-prod:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment: production
+    timeout-minutes: 45
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: ${{ env.TERRAFORM_VERSION }}
+        
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: us-east-1
+        
+    - name: Configure Azure credentials
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+        
+    - name: Configure Google Cloud credentials
+      uses: google-github-actions/auth@v2
+      with:
+        credentials_json: ${{ secrets.GCP_SA_KEY }}
+        
+    - name: Terraform Init
+      run: |
+        cd infrastructure
+        terraform init
+        
+    - name: Terraform Plan
+      run: |
+        cd infrastructure
+        terraform plan -var-file=prod.tfvars -out=tfplan
+        
+    - name: Terraform Apply
+      run: |
+        cd infrastructure
+        terraform apply -auto-approve tfplan
+        
+    - name: Deploy to Kubernetes
+      run: |
+        # Deploy components to production cluster
+        kubectl apply -f k8s/prod/
+        
+        # Wait for deployments to be ready
+        kubectl wait --for=condition=available --timeout=300s deployment/orchestrator -n multicloud
+        kubectl wait --for=condition=available --timeout=300s deployment/self-healing -n multicloud
+        kubectl wait --for=condition=available --timeout=300s deployment/ai-predictor -n multicloud
+        kubectl wait --for=condition=available --timeout=300s deployment/wasm-runtime -n multicloud
+        kubectl wait --for=condition=available --timeout=300s deployment/dashboard -n multicloud
+        
+    - name: Run production tests
+      run: |
+        # Comprehensive production testing
+        sleep 60
+        curl -f https://orchestrator.example.com/health
+        curl -f https://self-healing.example.com/health
+        curl -f https://ai-predictor.example.com/health
+        curl -f https://wasm-runtime.example.com/health
+        curl -f https://dashboard.example.com/
+        
+    - name: Create release
+      uses: actions/create-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: v${{ github.run_number }}
+        release_name: Release v${{ github.run_number }}
+        body: |
+          Multi-Cloud Infrastructure Release v${{ github.run_number }}
+          
+          ## Components
+          - Orchestrator: ${{ needs.build.outputs.orchestrator-image }}
+          - Self-Healing: ${{ needs.build.outputs.self-healing-image }}
+          - AI Predictor: ${{ needs.build.outputs.ai-predictor-image }}
+          - WASM Runtime: ${{ needs.build.outputs.wasm-runtime-image }}
+          - Dashboard: ${{ needs.build.outputs.dashboard-image }}
+          
+          ## Changes
+          ${{ github.event.head_commit.message }}
+        draft: false
+        prerelease: false

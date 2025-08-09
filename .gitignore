@@ -1,0 +1,14 @@
+.git
+**/node_modules/**
+**/target/**
+**/bin/**
+**/__pycache__/**
+**/.pytest_cache/**
+**/.venv/**
+**/.DS_Store
+**/*.log
+local_setup/test_output/**
+.env
+**/*.png
+**/*.jpg
+**/*.jpeg

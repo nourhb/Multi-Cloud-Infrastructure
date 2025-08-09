@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: multi-cloud-infra
+  labels:
+    name: multi-cloud-infra
+    app: pfe-project
+    version: v1.0.0
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    name: monitoring
+    app: pfe-project
+    version: v1.0.0
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chaos-engineering
+  labels:
+    name: chaos-engineering
+    app: pfe-project
+    version: v1.0.0
