@@ -1,5 +1,12 @@
 # Autonomous Self-Healing Multi-Cloud Virtualized Infrastructure with Predictive Resource Optimization
 
+## Screenshots
+
+![Home screen](screenshots/home.png)
+
+![Mobile view](screenshots/mobile.png)
+
+
 ## 🚀 Project Overview
 
 This is an enterprise-grade, production-ready solution that demonstrates advanced cloud computing and virtualization expertise. The project orchestrates workloads across AWS, Azure, and GCP using AI-driven optimization, WebAssembly serverless runtime, and self-healing capabilities.
